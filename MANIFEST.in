@@ -1,0 +1,6 @@
+include packaging/*.spec
+include packaging/*.service
+include packaging/*.timer
+recursive-include docs *.md
+prune samples
+global-exclude *.json *.json5 *.jsonl *.gpg *.key *.pem *.p12 *.pfx *.log

@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh next month's care schedules on the last day of the month
+
+[Timer]
+OnCalendar=*-*~1 18:00:00 Europe/Paris
+Persistent=true
+AccuracySec=1min
+Unit=planning-aux-monthly.service
+
+[Install]
+WantedBy=timers.target

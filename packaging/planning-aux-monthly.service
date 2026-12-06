@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh all care schedules for the monthly deadline
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m planning_aux.monthly
+Environment="PASSWORD_STORE_GPG_OPTS=--batch --no-tty --pinentry-mode error"
+Environment=DISPLAY=
+UMask=0077
+TimeoutStartSec=15min

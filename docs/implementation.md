@@ -14,10 +14,12 @@ Pour l'installation et les exemples d'utilisation, voir le
 | [`planning.py`](../src/planning_aux/planning.py) | Sélection du mois et extraction des interventions |
 | [`azae.py`](../src/planning_aux/azae.py) | Connexion, lecture et conversion du planning Azaé |
 | [`calendar.py`](../src/planning_aux/calendar.py) | Client officiel Google Calendar |
+| [`monthly.py`](../src/planning_aux/monthly.py) | Mois visé par l'échéance mensuelle ou son rattrapage |
 
 Le point d'entrée déclaré dans [`pyproject.toml`](../pyproject.toml) est
-`planning_aux.cli:main`. La commande s'exécute une fois et n'installe pas de
-planification périodique.
+`planning_aux.cli:main`. La commande s'exécute une fois. Le
+[RPM](installation-rpm.md) ajoute une planification mensuelle utilisateur
+systemd ; l'installation Python seule ne l'active pas.
 
 ## Configuration et secrets
 

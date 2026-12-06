@@ -371,7 +371,8 @@ Elle récupère le planning et les événements du mois demandé, les vérifie, 
 crée ou supprime les événements nécessaires dans Google Calendar. Les codes de
 sortie sont `0` en succès, `1` en erreur technique et `2` lorsqu'une information
 de planning inconnue nécessite une analyse. La planification périodique
-(cron/systemd) reste à configurer. L'identifiant de l'agenda est lu depuis
+est disponible via le [RPM et son minuteur utilisateur systemd](installation-rpm.md).
+L'identifiant de l'agenda est lu depuis
 `AuxiliaireDeViePlanning/calendar_id` dans `pass`, sauf si `--calendar-id` est
 fourni explicitement.
 

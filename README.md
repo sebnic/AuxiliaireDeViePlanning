@@ -22,6 +22,18 @@ python3 -m venv .venv
 
 La commande `planning-aux` est installée dans `.venv/bin/`.
 
+### RPM et planification mensuelle
+
+Le [guide RPM](docs/installation-rpm.md) explique comment construire le paquet
+avec [le spec](packaging/planning-aux.spec), puis l'installer avec `dnf`.
+Le RPM active pour le compte configuré un minuteur utilisateur systemd : le
+dernier jour du mois à 18 h (Paris), il réactualise **tous les plannings du mois
+suivant**, avec rattrapage après un arrêt.
+
+Les secrets restent dans `pass`. L'exécution automatique exige un accès GPG
+sans interaction ; une clé protégée non déverrouillée provoque une erreur
+journalisée, sans affaiblir sa protection.
+
 ## Configuration des secrets
 
 Initialiser `pass` si ce n'est pas déjà fait :
