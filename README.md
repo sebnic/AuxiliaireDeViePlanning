@@ -1,16 +1,16 @@
 # AuxiliaireDeViePlanning
 
-Synchronise les prestations de Famille Services (Ximi/Xelya) avec un agenda
-Google Calendar. La commande récupère le planning mensuel, vérifie son format,
-puis compare les événements et les réactualise dans l'agenda.
+Synchronise les prestations de Famille Services (Ximi/Xelya) et d'Azaé avec
+leurs agendas Google Calendar distincts. La commande récupère les plannings
+mensuels, vérifie leur format, puis compare et réactualise les événements.
 
 ## Prérequis
 
 - Python 3.11 ou plus récent
 - `pass` et une clé GPG initialisée
-- Un compte Ximi Famille Services
-- Un compte de service Google avec l'API Google Calendar activée
-- L'agenda cible partagé avec le compte de service en lui accordant le droit
+- Un compte pour chaque planning sélectionné (Ximi ou compte usager Azaé)
+- Un compte de service Google par planning avec l'API Google Calendar activée
+- Chaque agenda partagé avec son compte de service en lui accordant le droit
   de modifier les événements
 
 ## Installation
@@ -65,33 +65,55 @@ Chaque entrée contient la valeur correspondante ; `private_key` peut être
 multiligne. Le programme lit ces entrées directement et ne recrée pas de JSON.
 Ne versionnez jamais le JSON d'origine, une clé privée ou les exports de planning.
 
+### Azaé
+
+La connexion utilise [l'espace Azaé](https://extranet.a2micile.com/azae/login).
+Stocker le mot de passe et le login dans des entrées séparées :
+
+```bash
+pass insert Service/Azae
+pass insert Service/Azae/login
+pass insert AuxiliaireDeViePlanning/DeuxiemeSociete/calendar_id
+```
+
+Les champs Google listés ci-dessus sont stockés pour Azaé sous
+`AuxiliaireDeViePlanning/DeuxiemeSociete/<nom-du-champ>`. Cette branche est
+indépendante de celle de Famille Services ; aucun déplacement des anciennes
+entrées n'est nécessaire.
+
 ## Utilisation
 
-Synchroniser le mois courant :
+Synchroniser **les deux plannings** pour le mois courant :
 
 ```bash
 .venv/bin/planning-aux
 ```
 
-Choisir un mois :
+Choisir un planning et un mois :
 
 ```bash
-.venv/bin/planning-aux --month 2026-11
+.venv/bin/planning-aux --planning azae --month 2026-12
+.venv/bin/planning-aux --planning famille-service --month 2026-12
 ```
 
-Le mois doit être au format `AAAA-MM` et être proposé par le sélecteur mensuel
-du site. Le mois courant en `Europe/Paris` est utilisé par défaut. Pour préciser
-un autre agenda ou un autre fichier de log :
+`--planning` accepte `tous`, `famille-service` ou `azae`. Le défaut est `tous`.
+`--month AAAA-MM` s'applique à tous les plannings sélectionnés ; par défaut,
+le mois courant en `Europe/Paris` est utilisé. Famille Services exige que le mois
+soit proposé par son sélecteur ; Azaé utilise une requête mensuelle à son API.
+Pour préciser un autre agenda ou un autre fichier de log :
 
 ```bash
 .venv/bin/planning-aux \
-  --month 2026-11 \
+  --planning azae \
+  --month 2026-12 \
   --calendar-id <identifiant-agenda> \
   --log-file /chemin/vers/planning_aux.log
 ```
 
-Sans `--calendar-id`, l'identifiant est lu depuis
-`AuxiliaireDeViePlanning/calendar_id` dans `pass`.
+Sans `--calendar-id`, chaque identifiant est lu dans sa branche `pass`.
+`--calendar-id` nécessite la sélection d'un seul planning : il ne change pas
+le compte de service utilisé. Les deux sources ne peuvent pas partager le même
+identifiant d'agenda.
 
 Les rendez-vous sont créés aux heures du planning dans le fuseau
 `Europe/Paris`. Le titre contient l'intervenant ; les prestations de doublure
@@ -104,8 +126,8 @@ rendez-vous absent du planning est supprimé. Un changement de créneau ou
 d'intervenant entraîne donc une création et une suppression. Le marqueur
 « Doublure » et l'identifiant Ximi ne font pas partie des critères d'égalité.
 
-**L'agenda doit être réservé à Famille Services** : les rendez-vous du mois
-absents du planning sont supprimés même s'ils ont été créés manuellement. Le
+**Chaque agenda doit être réservé à la société correspondante** : les rendez-vous
+du mois absents de son planning sont supprimés même s'ils ont été créés manuellement. Le
 mois d'un rendez-vous est celui de son début en `Europe/Paris`. Les occurrences
 récurrentes sont comparées individuellement.
 
@@ -116,6 +138,17 @@ l'autre, la synchronisation s'arrête sans modification. Toutes les créations
 sont effectuées avant les suppressions ; une erreur pendant les écritures peut
 laisser une synchronisation partielle, à relancer après correction. La
 suppression est refusée par Google si l'événement a changé depuis sa lecture.
+
+Tous les plannings et agendas sélectionnés sont validés avant la première
+écriture. Une erreur de lecture ou de format dans une source empêche donc les
+modifications sur les deux agendas. Une erreur pendant les écritures peut
+néanmoins laisser certains agendas déjà réactualisés.
+
+Pour Azaé, les prestations annulées (`validated=true`, `effective=false`) sont
+exclues du planning à synchroniser. Les prestations réalisées sont conservées.
+Le compte usager à bénéficiaire unique, le type de planning `0` et le produit
+`MAD-Direct 5.5% 2024` sont actuellement reconnus ; un autre contexte ou un nouveau
+type déclenche une alerte, plutôt qu'une interprétation silencieuse.
 
 ## Formats inattendus et journal
 
@@ -139,7 +172,7 @@ permissions privées.
 ```
 
 Les tests utilisent des réponses HTTP simulées et des données synthétiques ;
-ils n'effectuent pas de connexion à Famille Services ni d'écriture dans Google
+ils n'effectuent pas de connexion à Famille Services ou Azaé ni d'écriture dans Google
 Calendar.
 
 ## Documentation technique
@@ -151,7 +184,7 @@ du projet.
 
 ## Données privées
 
-Les pages HTML capturées depuis Famille Services peuvent contenir des noms,
+Les pages HTML ou réponses API capturées depuis les sociétés peuvent contenir des noms,
 horaires, jetons de formulaire ou autres données de session. Conservez-les
 localement et ne les publiez pas. Les secrets Google et Ximi doivent rester dans
 `pass`, jamais dans le dépôt.

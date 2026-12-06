@@ -12,11 +12,11 @@ from planning_aux.secrets import get_secret
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 
 
-def _load_credentials() -> Credentials:
+def _load_credentials(prefix: str = "AuxiliaireDeViePlanning") -> Credentials:
     fields = ("type", "private_key_id", "private_key", "client_email", "client_id", "token_uri")
     info = {}
     for field in fields:
-        value = get_secret(f"AuxiliaireDeViePlanning/{field}")
+        value = get_secret(f"{prefix}/{field}")
         info[field] = value if field == "private_key" else value.removesuffix("\n")
     if info["type"] != "service_account":
         raise ValueError("Les identifiants Google doivent être ceux d'un compte de service.")
@@ -28,12 +28,14 @@ def _load_credentials() -> Credentials:
 class CalendarClient:
     """Client Google Calendar utilisant le compte de service stocké dans pass."""
 
-    def __init__(self, calendar_id: str) -> None:
+    def __init__(
+        self, calendar_id: str, *, credentials_prefix: str = "AuxiliaireDeViePlanning",
+    ) -> None:
         if not calendar_id.strip():
             raise ValueError("L'identifiant de l'agenda est obligatoire.")
         self._calendar_id = calendar_id
         self._service = build(
-            "calendar", "v3", credentials=_load_credentials(), cache_discovery=False,
+            "calendar", "v3", credentials=_load_credentials(credentials_prefix), cache_discovery=False,
         )
 
     def __enter__(self) -> "CalendarClient":
@@ -115,7 +117,7 @@ class CalendarClient:
         *,
         description: str = "",
     ) -> dict[str, object]:
-        """Crée un événement avec un identifiant Google indépendant de l'ID Ximi."""
+        """Crée un événement avec un identifiant Google indépendant de l'ID source."""
         if re.fullmatch(r"[0-9]+", source_id) is None:
             raise ValueError("L'identifiant de prestation doit être numérique.")
         if (

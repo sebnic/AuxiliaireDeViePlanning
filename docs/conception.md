@@ -315,7 +315,8 @@ Après installation éditable, lancer :
 ```bash
 .venv/bin/planning-aux
 .venv/bin/planning-aux --month 2026-11
-.venv/bin/planning-aux --month 2026-12 --calendar-id IDENTIFIANT_AGENDA
+.venv/bin/planning-aux --planning famille-service --month 2026-12 --calendar-id IDENTIFIANT_AGENDA
+.venv/bin/planning-aux --planning azae --month 2026-12
 ```
 
 Sans `--month`, la commande choisit le mois courant en `Europe/Paris`. Le login
@@ -373,3 +374,24 @@ de planning inconnue nécessite une analyse. La planification périodique
 (cron/systemd) reste à configurer. L'identifiant de l'agenda est lu depuis
 `AuxiliaireDeViePlanning/calendar_id` dans `pass`, sauf si `--calendar-id` est
 fourni explicitement.
+
+### Extension Azaé et sélection des sources
+
+La commande réactualise désormais les deux sources par défaut.
+`--planning famille-service` ou `--planning azae` sélectionne une seule source ;
+`--planning tous` explicite le défaut. Le mois choisi s'applique aux deux.
+Un remplacement d'agenda par `--calendar-id` nécessite une sélection unique.
+
+Azaé utilise son API JSON avec un jeton temporaire et une déconnexion explicite.
+Ses identifiants de connexion sont sous `Service/Azae` et
+`Service/Azae/login` ; son compte Google et son agenda sont sous
+`AuxiliaireDeViePlanning/DeuxiemeSociete`. La configuration Famille Services
+reste inchangée.
+
+Les deux sources produisent les mêmes objets `Intervention` et utilisent la
+même comparaison. Les prestations annulées Azaé sont exclues. Toutes les
+sources et tous les agendas sélectionnés sont validés avant la première
+écriture ; les clients sont fermés en cas d'erreur. Une erreur pendant les
+écritures peut cependant laisser une synchronisation partielle.
+Voir le [guide d'implémentation](implementation.md) pour les formats pris en
+charge et les limites du connecteur Azaé.

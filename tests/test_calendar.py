@@ -30,7 +30,7 @@ def test_credentials_preserve_multiline_key(monkeypatch):
 
 def test_create_and_read_event_with_exclusive_end_and_target_calendar(monkeypatch):
     credentials = Mock()
-    monkeypatch.setattr(calendar, "_load_credentials", lambda: credentials)
+    monkeypatch.setattr(calendar, "_load_credentials", lambda prefix: credentials)
     service = Mock()
     builder = Mock(return_value=service)
     event = {"id": "test-event", "summary": "Test"}
@@ -242,3 +242,30 @@ def test_delete_propagates_concurrent_modification(monkeypatch):
     monkeypatch.setattr(calendar, "build", Mock(return_value=service))
     with calendar.CalendarClient("target") as client, pytest.raises(HttpError):
         client.delete_event("event", '"old-version"')
+
+
+def test_calendar_uses_selected_credentials_prefix(monkeypatch):
+    credentials = Mock()
+    loader = Mock(return_value=credentials)
+    monkeypatch.setattr(calendar, "_load_credentials", loader)
+    monkeypatch.setattr(calendar, "build", Mock(return_value=Mock()))
+    with calendar.CalendarClient("azae-calendar", credentials_prefix="test/azae"):
+        pass
+    loader.assert_called_once_with("test/azae")
+
+
+def test_credentials_are_read_from_selected_pass_branch(monkeypatch):
+    seen = []
+
+    def secret(entry):
+        seen.append(entry)
+        return {
+            "type": "service_account\n",
+            "token_uri": "https://oauth2.googleapis.com/token\n",
+        }.get(entry.split("/")[-1], "test\n")
+
+    monkeypatch.setattr(calendar, "get_secret", secret)
+    monkeypatch.setattr(calendar.Credentials, "from_service_account_info", Mock())
+    calendar._load_credentials("test/azae")
+    assert seen
+    assert all(entry.startswith("test/azae/") for entry in seen)

@@ -1,4 +1,6 @@
 import argparse
+from contextlib import ExitStack
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
 import os
@@ -12,6 +14,8 @@ import httpx
 from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 
+from planning_aux import azae
+from planning_aux.auth import AuthenticationError, LogoutError
 from planning_aux.calendar import CalendarClient
 from planning_aux.planning import Intervention, PlanningError, UnknownPlanningInfo, get_interventions
 from planning_aux.secrets import get_secret
@@ -21,6 +25,14 @@ DEFAULT_LOG_FILE = Path.home() / ".local" / "state" / "planning-aux" / "planning
 LOGIN_ENTRY = "Service/FamilleService/login"
 CALENDAR_ID_ENTRY = "AuxiliaireDeViePlanning/calendar_id"
 TIME_ZONE = ZoneInfo("Europe/Paris")
+PLANNINGS = ("famille-service", "azae")
+
+
+@dataclass
+class RefreshPlan:
+    missing: list[tuple[Intervention, datetime, datetime]]
+    obsolete: list[tuple[str, str]]
+    unchanged: int
 
 
 def _month_argument(value: str) -> str:
@@ -114,22 +126,22 @@ def _google_intervenant(summary: object) -> str | None:
     return name
 
 
-def _refresh(calendar: CalendarClient, interventions: list[Intervention], month: str) -> tuple[int, int, int]:
+def _prepare_refresh(calendar: CalendarClient, interventions: list[Intervention], month: str) -> RefreshPlan:
     start, end = _month_bounds(month)
     expected = {}
     for intervention in interventions:
         local_start = intervention.debut.replace(tzinfo=TIME_ZONE)
         utc_start = local_start.astimezone(timezone.utc)
         if utc_start.astimezone(TIME_ZONE).replace(tzinfo=None) != intervention.debut:
-            raise UnknownPlanningInfo("Horaire Famille Services inexistant dans le fuseau Europe/Paris.")
+            raise UnknownPlanningInfo("Horaire du planning inexistant dans le fuseau Europe/Paris.")
         alternate = local_start.replace(fold=1).astimezone(timezone.utc)
         if alternate != utc_start and alternate.astimezone(TIME_ZONE).replace(tzinfo=None) == intervention.debut:
-            raise UnknownPlanningInfo("Horaire Famille Services ambigu dans le fuseau Europe/Paris.")
+            raise UnknownPlanningInfo("Horaire du planning ambigu dans le fuseau Europe/Paris.")
         if not start <= local_start < end or intervention.duree.total_seconds() <= 0:
             raise UnknownPlanningInfo("Date hors du mois demandé ou durée invalide dans le planning.")
         key = (utc_start, utc_start + intervention.duree, intervention.intervenant)
         if key in expected:
-            raise UnknownPlanningInfo("Prestations Famille Services identiques en double.")
+            raise UnknownPlanningInfo("Prestations du planning identiques en double.")
         expected[key] = intervention
 
     actual = {}
@@ -158,27 +170,40 @@ def _refresh(calendar: CalendarClient, interventions: list[Intervention], month:
 
     missing = expected.keys() - actual.keys()
     obsolete = actual.keys() - expected.keys()
-    for key in expected:
-        if key not in missing:
-            continue
-        intervention = expected[key]
+    return RefreshPlan(
+        [(expected[key], key[0].astimezone(TIME_ZONE), key[1].astimezone(TIME_ZONE))
+         for key in expected if key in missing],
+        [actual[key] for key in actual if key in obsolete],
+        len(expected) - len(missing),
+    )
+
+
+def _apply_refresh(calendar: CalendarClient, plan: RefreshPlan) -> tuple[int, int, int]:
+    for intervention, start, end in plan.missing:
         calendar.create_intervention_event(
             intervention.source_id,
             _event_summary(intervention),
-            key[0].astimezone(TIME_ZONE),
-            key[1].astimezone(TIME_ZONE),
+            start,
+            end,
             description="Doublure" if intervention.doublure else "",
         )
-    for key in actual:
-        if key in obsolete:
-            calendar.delete_event(*actual[key])
-    return len(missing), len(obsolete), len(expected) - len(missing)
+    for event_id, etag in plan.obsolete:
+        calendar.delete_event(event_id, etag)
+    return len(plan.missing), len(plan.obsolete), plan.unchanged
+
+
+def _refresh(calendar: CalendarClient, interventions: list[Intervention], month: str) -> tuple[int, int, int]:
+    return _apply_refresh(calendar, _prepare_refresh(calendar, interventions, month))
 
 
 def main(argv: list[str] | None = None) -> int:
     current_month = datetime.now(TIME_ZONE).strftime("%Y-%m")
     parser = argparse.ArgumentParser(
-        description="Synchronise les prestations du planning Famille Services dans Google Calendar.",
+        description="Réactualise les plannings Famille Services et Azaé dans leurs agendas Google.",
+    )
+    parser.add_argument(
+        "--planning", choices=("tous", *PLANNINGS), default="tous",
+        help="Planning à réactualiser (défaut : tous).",
     )
     parser.add_argument(
         "--month",
@@ -189,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--calendar-id",
-        help=f"Identifiant de l'agenda Google cible (défaut : entrée pass {CALENDAR_ID_ENTRY}).",
+        help="Agenda cible pour un seul planning (défaut : agenda du planning dans pass).",
     )
     parser.add_argument(
         "--log-file",
@@ -198,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Fichier de log (défaut : {DEFAULT_LOG_FILE}).",
     )
     args = parser.parse_args(argv)
+    if args.calendar_id is not None and args.planning == "tous":
+        parser.error("--calendar-id nécessite --planning famille-service ou --planning azae.")
     log_path = args.log_file.expanduser()
     try:
         logger = _configure_logging(log_path)
@@ -205,25 +232,53 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Impossible d'ouvrir le fichier de log {log_path}: {exc}", file=sys.stderr)
         return 1
 
+    selected = PLANNINGS if args.planning == "tous" else (args.planning,)
+    current_planning = selected[0]
     try:
-        login = get_secret(LOGIN_ENTRY).removesuffix("\n")
-        if not login:
-            raise ValueError(f"L'entrée pass {LOGIN_ENTRY} est vide.")
-        calendar_id = args.calendar_id
-        if calendar_id is None:
-            calendar_id = get_secret(CALENDAR_ID_ENTRY).removesuffix("\n")
-        if not calendar_id.strip():
-            raise ValueError(f"L'identifiant d'agenda {CALENDAR_ID_ENTRY} est vide.")
-        interventions = get_interventions(login, month=args.month)
-        with CalendarClient(calendar_id) as calendar:
-            created, deleted, unchanged = _refresh(calendar, interventions, args.month)
+        with ExitStack() as stack:
+            prepared = []
+            seen_calendars = set()
+            for current_planning in selected:
+                is_azae = current_planning == "azae"
+                prefix = azae.CALENDAR_PREFIX if is_azae else "AuxiliaireDeViePlanning"
+                login_entry = azae.LOGIN_ENTRY if is_azae else LOGIN_ENTRY
+                calendar_entry = f"{prefix}/calendar_id"
+                login = get_secret(login_entry).removesuffix("\n")
+                if not login:
+                    raise ValueError(f"L'entrée pass {login_entry} est vide.")
+                calendar_id = args.calendar_id
+                if calendar_id is None:
+                    calendar_id = get_secret(calendar_entry).removesuffix("\n")
+                calendar_id = calendar_id.strip()
+                if not calendar_id:
+                    raise ValueError(f"L'identifiant d'agenda {calendar_entry} est vide.")
+                if calendar_id in seen_calendars:
+                    raise ValueError("Deux plannings ne peuvent pas utiliser le même agenda.")
+                seen_calendars.add(calendar_id)
+                fetch = azae.get_interventions if is_azae else get_interventions
+                interventions = fetch(login, month=args.month)
+                calendar = stack.enter_context(CalendarClient(calendar_id, credentials_prefix=prefix))
+                plan = _prepare_refresh(calendar, interventions, args.month)
+                prepared.append((current_planning, calendar, plan, len(interventions)))
+            for current_planning, calendar, plan, count in prepared:
+                created, deleted, unchanged = _apply_refresh(calendar, plan)
+                logger.info(
+                    "Synchronisation %s %s : %d prestations, %d créées, %d supprimées, %d inchangées.",
+                    current_planning, args.month, count, created, deleted, unchanged,
+                )
+                print(
+                    f"Planning {current_planning}, mois {args.month} synchronisé : {count} prestations, "
+                    f"{created} créées, {deleted} supprimées, {unchanged} inchangées."
+                )
     except UnknownPlanningInfo as exc:
-        logger.error("Information inconnue détectée : %s", exc)
+        logger.error("Information inconnue détectée (%s) : %s", current_planning, exc)
         _notify_unknown_info(log_path)
         print(f"Synchronisation interrompue ; détails : {log_path}", file=sys.stderr)
         return 2
     except (
         PlanningError,
+        AuthenticationError,
+        LogoutError,
         ValueError,
         OSError,
         subprocess.SubprocessError,
@@ -231,18 +286,10 @@ def main(argv: list[str] | None = None) -> int:
         GoogleAuthError,
         HttpError,
     ) as exc:
-        logger.exception("Échec de la synchronisation")
+        logger.exception("Échec de la synchronisation (%s)", current_planning)
         print(f"Échec de la synchronisation : {exc}", file=sys.stderr)
         return 1
 
-    logger.info(
-        "Synchronisation %s terminée : %d prestations, %d créées, %d supprimées, %d inchangées.",
-        args.month, len(interventions), created, deleted, unchanged,
-    )
-    print(
-        f"Mois {args.month} synchronisé : {len(interventions)} prestations, "
-        f"{created} créées, {deleted} supprimées, {unchanged} inchangées."
-    )
     return 0
 
 

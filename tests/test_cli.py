@@ -40,9 +40,10 @@ def test_cli_syncs_month_with_timezone_and_event_fields(monkeypatch, tmp_path, c
 
     monkeypatch.setattr(cli, "get_secret", lambda entry: "stored-login\n")
     monkeypatch.setattr(cli, "get_interventions", get_interventions)
-    monkeypatch.setattr(cli, "CalendarClient", lambda calendar_id: FakeCalendar())
+    monkeypatch.setattr(cli, "CalendarClient", lambda calendar_id, **kwargs: FakeCalendar())
     log_path = tmp_path / "logs" / "planning.log"
     result = cli.main([
+        "--planning", "famille-service",
         "--month", "2026-11",
         "--calendar-id", "test-calendar",
         "--log-file", str(log_path),
@@ -88,9 +89,9 @@ def test_cli_defaults_to_current_local_month(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         cli, "CalendarClient",
-        lambda calendar_id: seen.update(calendar_id=calendar_id) or EmptyCalendar(),
+        lambda calendar_id, **kwargs: seen.update(calendar_id=calendar_id) or EmptyCalendar(),
     )
-    assert cli.main(["--log-file", str(tmp_path / "planning.log")]) == 0
+    assert cli.main(["--planning", "famille-service", "--log-file", str(tmp_path / "planning.log")]) == 0
     assert seen == {"month": "2026-11", "calendar_id": "stored-calendar"}
 
 
@@ -104,7 +105,7 @@ def test_cli_logs_unknown_info_and_notifies_with_log_path(monkeypatch, tmp_path)
 
     monkeypatch.setattr(cli, "get_interventions", unknown)
     monkeypatch.setattr(cli, "_notify_unknown_info", notifications.append)
-    assert cli.main(["--log-file", str(log_path)]) == 2
+    assert cli.main(["--planning", "famille-service", "--log-file", str(log_path)]) == 2
     assert "Produit inconnu" in log_path.read_text(encoding="utf-8")
     assert notifications == [log_path]
     assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
@@ -289,3 +290,104 @@ def test_refresh_does_not_write_if_google_listing_fails():
     with pytest.raises(ValueError, match="lecture"):
         cli._refresh(calendar, [intervention()], "2026-11")
     assert not calendar.created and not calendar.deleted
+
+
+@pytest.mark.parametrize("selection", [None, "tous", "azae", "famille-service"])
+def test_cli_selects_sources_and_keeps_their_agendas_separate(monkeypatch, tmp_path, selection):
+    calls = []
+    secrets = {
+        cli.LOGIN_ENTRY: "family-login",
+        cli.azae.LOGIN_ENTRY: "azae-login",
+        cli.CALENDAR_ID_ENTRY: "family-calendar",
+        f"{cli.azae.CALENDAR_PREFIX}/calendar_id": "azae-calendar",
+    }
+
+    def fetch(source):
+        def get(login, *, month):
+            calls.append(("fetch", source, login, month))
+            return [intervention(source_id="100" if source == "family" else "200")]
+        return get
+
+    class Calendar(RefreshCalendar):
+        def __init__(self, calendar_id, *, credentials_prefix):
+            super().__init__([])
+            self.calendar_id = calendar_id
+            calls.append(("calendar", calendar_id, credentials_prefix))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            calls.append(("closed", self.calendar_id))
+
+        def create_intervention_event(self, *args, **kwargs):
+            calls.append(("created", self.calendar_id, args[0]))
+
+    monkeypatch.setattr(cli, "get_secret", secrets.__getitem__)
+    monkeypatch.setattr(cli, "get_interventions", fetch("family"))
+    monkeypatch.setattr(cli.azae, "get_interventions", fetch("azae"))
+    monkeypatch.setattr(cli, "CalendarClient", Calendar)
+    args = ["--month", "2026-11", "--log-file", str(tmp_path / "log")]
+    if selection is not None:
+        args += ["--planning", selection]
+    assert cli.main(args) == 0
+    expected = []
+    if selection != "azae":
+        expected.append(("created", "family-calendar", "100"))
+        assert ("calendar", "family-calendar", "AuxiliaireDeViePlanning") in calls
+    if selection != "famille-service":
+        expected.append(("created", "azae-calendar", "200"))
+        assert ("calendar", "azae-calendar", cli.azae.CALENDAR_PREFIX) in calls
+    assert [call for call in calls if call[0] == "created"] == expected
+    if len(expected) == 2:
+        assert calls.index(("fetch", "azae", "azae-login", "2026-11")) < calls.index(expected[0])
+
+
+@pytest.mark.parametrize("failure", ["source", "google", "same-calendar"])
+def test_all_sources_are_validated_before_any_write(monkeypatch, tmp_path, failure):
+    writes = []
+    monkeypatch.setattr(
+        cli, "get_secret",
+        lambda entry: "same" if failure == "same-calendar" else entry,
+    )
+    monkeypatch.setattr(cli, "get_interventions", lambda login, *, month: [intervention()])
+
+    def get_azae(login, *, month):
+        if failure == "source":
+            raise UnknownPlanningInfo("Format Azaé inconnu")
+        return []
+
+    class Calendar(RefreshCalendar):
+        def __init__(self, calendar_id, *, credentials_prefix):
+            super().__init__([])
+            self.is_azae = credentials_prefix == cli.azae.CALENDAR_PREFIX
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def list_events(self, start, end):
+            if self.is_azae and failure == "google":
+                return [google_event(summary="Titre inconnu")]
+            return []
+
+        def create_intervention_event(self, *args, **kwargs):
+            writes.append("create")
+
+        def delete_event(self, *args):
+            writes.append("delete")
+
+    monkeypatch.setattr(cli.azae, "get_interventions", get_azae)
+    monkeypatch.setattr(cli, "CalendarClient", Calendar)
+    monkeypatch.setattr(cli, "_notify_unknown_info", lambda path: None)
+    result = cli.main(["--month", "2026-11", "--log-file", str(tmp_path / "log")])
+    assert result == (1 if failure == "same-calendar" else 2)
+    assert writes == []
+
+
+def test_calendar_override_requires_single_source():
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--calendar-id", "target"])
+    assert exc.value.code == 2
