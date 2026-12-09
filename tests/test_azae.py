@@ -67,8 +67,13 @@ def test_empty_planning_is_distinct_from_invalid_payload_and_duplicate_ids():
             azae.parse_interventions(payload, month="2026-12")
 
 
-@pytest.mark.parametrize("month", ["2026-12", "2027-01"])
-def test_fetches_requested_month_and_logs_out(monkeypatch, month):
+@pytest.mark.parametrize(("month", "expected_end"), [
+    ("2026-12", "2026-12-31"),
+    ("2027-01", "2027-01-31"),
+    ("2027-02", "2027-02-28"),
+    ("2028-02", "2028-02-29"),
+])
+def test_fetches_requested_month_and_logs_out(monkeypatch, month, expected_end):
     requests = []
 
     def handler(request):
@@ -80,7 +85,6 @@ def test_fetches_requested_month_and_logs_out(monkeypatch, month):
         if request.url.path == "/api/logout":
             return httpx.Response(200, json={})
         assert request.url.path == "/api/get_liste_heures"
-        expected_end = "2027-01-01" if month == "2026-12" else "2027-02-01"
         assert json.loads(request.content) == {
             "type": "Usager", "code_agence": "test-agency", "matricule": "test-account",
             "matricules": None, "start": month + "-01", "end": expected_end,

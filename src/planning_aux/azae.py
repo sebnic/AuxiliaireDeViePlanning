@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from calendar import monthrange
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -121,7 +122,7 @@ def get_interventions(login: str, *, month: str) -> list[Intervention]:
         raise ValueError("Le mois Azaé doit être au format AAAA-MM.")
     year, number = map(int, month.split("-"))
     start = datetime(year, number, 1)
-    end = datetime(year + (number == 12), number % 12 + 1, 1)
+    end = datetime(year, number, monthrange(year, number)[1])
     with authenticated_session(login) as (client, account):
         response = client.post("/get_liste_heures", json={
             "type": "Usager",

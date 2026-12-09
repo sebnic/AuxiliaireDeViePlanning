@@ -2,7 +2,7 @@
 
 Name:           planning-aux
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Synchronize care schedules with Google Calendar
 License:        LicenseRef-Proprietary
 URL:            https://github.com/sebnic/AuxiliaireDeViePlanning
@@ -91,5 +91,8 @@ fi
 %{_userunitdir}/planning-aux-monthly.timer
 
 %changelog
+* Wed Dec 09 2026 Planning Aux contributors - 0.1.0-2
+- Request Azae schedules through the inclusive last day of the month.
+
 * Sun Dec 06 2026 Planning Aux contributors - 0.1.0-1
 - Package monthly multi-source synchronization and a persistent user timer.

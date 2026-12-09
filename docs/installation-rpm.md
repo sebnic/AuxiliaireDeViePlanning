@@ -39,7 +39,7 @@ identifié des dépendances Python dynamiques supplémentaires. Les installer,
 puis relancer la construction :
 
 ```bash
-sudo dnf builddep ~/rpmbuild/SRPMS/planning-aux-0.1.0-1*.buildreqs.nosrc.rpm
+sudo dnf builddep ~/rpmbuild/SRPMS/planning-aux-0.1.0-2*.buildreqs.nosrc.rpm
 rpmbuild -ba --define 'planning_user UTILISATEUR' ~/rpmbuild/SPECS/planning-aux.spec
 ```
 
@@ -56,10 +56,10 @@ ne choisit ni n'utilise automatiquement votre clé GPG :
 ```bash
 sudo dnf install rpm-sign
 rpmsign --define '_openpgp_sign_id IDENTIFIANT_CLE' --addsign \
-  ~/rpmbuild/RPMS/noarch/planning-aux-0.1.0-1*.noarch.rpm
+  ~/rpmbuild/RPMS/noarch/planning-aux-0.1.0-2*.noarch.rpm
 gpg --armor --export IDENTIFIANT_CLE > cle-signature-rpm.asc
 sudo rpm --import cle-signature-rpm.asc
-rpm --checksig ~/rpmbuild/RPMS/noarch/planning-aux-0.1.0-1*.noarch.rpm
+rpm --checksig ~/rpmbuild/RPMS/noarch/planning-aux-0.1.0-2*.noarch.rpm
 ```
 
 `IDENTIFIANT_CLE` est l'empreinte de la clé choisie pour signer. Le fichier
@@ -68,7 +68,7 @@ clé avant de l'importer dans la base RPM. Aucun export de clé privée n'est
 nécessaire.
 
 ```bash
-sudo dnf install ~/rpmbuild/RPMS/noarch/planning-aux-0.1.0-1*.noarch.rpm
+sudo dnf install ~/rpmbuild/RPMS/noarch/planning-aux-0.1.0-2*.noarch.rpm
 ```
 
 L'installation active le minuteur pour le compte configuré et active le

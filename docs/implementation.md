@@ -78,7 +78,8 @@ JavaScript. Le programme utilise les mêmes appels que sa page de planning :
 2. Validation du compte `Usager`, de l'agence et du matricule. Un contexte
    multi-bénéficiaire est refusé pour ne pas synchroniser un planning partiel.
 3. `POST /api/get_liste_heures` avec le type `Usager`, le code agence,
-   le matricule et les bornes mensuelles. Aucune requête de validation,
+   le matricule et les bornes mensuelles inclusives (du premier au dernier
+   jour du mois). Aucune requête de validation,
    modification ou annulation de prestation n'est envoyée.
 4. Conversion de la liste JSON en objets `Intervention`, puis `GET /api/logout`
    à la sortie du contexte, même en cas d'erreur d'interprétation. Un retour
